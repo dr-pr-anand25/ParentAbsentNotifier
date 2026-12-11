@@ -1,0 +1,6 @@
+﻿*.xlsx
+caller_config.json
+call_recordings/
+platform-tools/
+__pycache__/
+*.xml
