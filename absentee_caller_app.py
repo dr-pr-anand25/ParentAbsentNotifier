@@ -119,9 +119,27 @@ def play_telugu_mp3(mp3_path: str, fallback_text: str):
         engine.runAndWait()
 
 def record_parent_reply(filepath: str, seconds: int = 12, fs: int = 16000):
-    audio = sd.rec(int(seconds * fs), samplerate=fs, channels=1, dtype="int16")
+    import numpy as np
+    from scipy.signal import butter, filtfilt
+    audio = sd.rec(int(seconds * fs), samplerate=fs, channels=1, dtype="float32")
     sd.wait()
-    wav_write(filepath, fs, audio)
+    sig = audio.flatten()
+    sig = sig - np.mean(sig)
+    b, a = butter(3, [120 / (fs / 2), 5500 / (fs / 2)], btype="band")
+    sig = filtfilt(b, a, sig)
+    win = int(0.35 * fs)
+    rms = np.sqrt(np.convolve(sig**2, np.ones(win) / win, mode="same") + 1e-8)
+    noise_floor = np.percentile(rms, 25)
+    target_rms = 0.14
+    gain = np.clip(target_rms / np.maximum(rms, max(noise_floor * 2.2, 0.025)), 1.0, 4.5)
+    smooth_win = int(0.20 * fs)
+    gain = np.convolve(gain, np.ones(smooth_win) / smooth_win, mode="same")
+    sig = sig * gain
+    peak = np.max(np.abs(sig)) + 1e-8
+    if peak > 0.90:
+        sig = (sig / peak) * 0.90
+    wav_write(filepath, fs, (sig * 32767).astype(np.int16))
+
 
 _WHISPER_MODEL = None
 def transcribe_reply(filepath: str, default_note: str = "Auto-Log") -> str:
@@ -293,9 +311,14 @@ class AbsenteeCallerGUI:
             self.log(f"   -> Connected to {parent_label} ({greeting_name})! Speaking full Telugu notice...")
             play_telugu_mp3(mp3_file, msg)
             import winsound
-            winsound.Beep(1000, 400)
-            adb_cmd(["shell", "input", "tap", "218", "1988"])
-            adb_cmd(["shell", "media", "volume", "--show", "--stream", "0", "--set", "15"])
+            winsound.Beep(1000, 300)
+            def _enable_speaker():
+                adb_cmd(["shell", "input", "tap", "218", "1988"])
+                time.sleep(0.35)
+                adb_cmd(["shell", "media", "volume", "--stream", "0", "--set", "11"])
+                for _ in range(4):
+                    adb_cmd(["shell", "input", "keyevent", "24"])
+            threading.Thread(target=_enable_speaker, daemon=True).start()
             self.log("   -> Recording parent response (12 seconds)...")
             record_parent_reply(wav_name, seconds=12)
             adb_cmd(["shell", "input", "keyevent", "KEYCODE_ENDCALL"])
