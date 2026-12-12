@@ -28,6 +28,8 @@ Create an `.xlsx` file for each section (for example, `III_CSE_P.xlsx` or `II_EC
 4. Enter absentee roll numbers in the input box (comma- or space-separated, e.g., `04, 12, 29`).
    - **Direct Test-Number Dialing:** To test audio or reach an unlisted number without adding a row to Excel, simply type a **10-digit mobile number** (e.g., `9966808929` or `+91 99668 08929`) directly into the same box. It will dial immediately and log under `DIRECT-TEST`.
 5. Click **Start Automated Calls & Log to Excel**.
-   - The app dials the Father first; if unanswered within 40 seconds, it automatically calls the Mother.
-   - Upon pickup, it speaks the Telugu notice in earpiece mode, plays an immediate `1000 Hz` beep with zero gap, activates Speakerphone at maximum call volume, captures 12 seconds of smoothed/filtered audio, and logs the English summary into `Parent_Call_Report.xlsx`.
-6. Click **Open Call Report Excel** to review the call status, `.wav` recording path, and translated parent notes.
+   - **Pass 1:** The app dials the Father first; if unanswered within 40 seconds, it automatically calls the Mother. Upon pickup, it speaks the Telugu notice in earpiece mode, plays an immediate `1000 Hz` beep with zero gap, activates Speakerphone at maximum call volume, captures 12 seconds of smoothed/filtered audio, and logs the English summary into `Parent_Call_Report.xlsx`.
+   - **Single End-of-Batch Auto-Retry:** If any student's Father and Mother both go unanswered in Pass 1, the app automatically waits 10 seconds at the end of the batch and performs **one final retry** (`[RETRY]`), logging the updated outcome.
+6. **Reviewing Logs & Exporting Printable Daily Summary:**
+   - At the end of every batch, the app automatically generates **`Daily_Summary_YYYY-MM-DD.xlsx`** containing your institution header banner, total counts (*Total Absentees*, *Parents Reached*, *Unanswered*), color-coded final statuses, and deduplicated parent notes.
+   - You can also click **Export Daily Summary** (green button) anytime to regenerate and open today's printable HOD/Coordinator summary sheet, or click **Open Call Report Excel** to inspect the raw attempt-by-attempt log.
