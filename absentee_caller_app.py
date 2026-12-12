@@ -178,6 +178,54 @@ def export_daily_summary(cfg: dict, target_date: str = None) -> str:
     target_date = target_date or datetime.now().strftime("%Y-%m-%d")
     wb_in = openpyxl.load_workbook(REPORT_XLSX)
     ws_in = wb_in.active
+    by_roll, order = {}, []
+    for row in ws_in.iter_rows(min_row=2, values_only=True):
+        if not row or str(row[0]) != target_date:
+            continue
+        roll = str(row[3] or "")
+        key = f"{roll}_{row[6]}" if roll == "DIRECT-TEST" else roll
+        if key not in by_roll:
+            by_roll[key] = list(row)
+            order.append(key)
+        else:
+            if str(row[7]).startswith("Answered") or not str(by_roll[key][7]).startswith("Answered"):
+                by_roll[key] = list(row)
+    if not order:
+        return ""
+    out_file = f"Daily_Summary_{target_date}.xlsx"
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = f"Summary_{target_date}"
+    ws.append([cfg.get("college", "Institution")])
+    ws["A1"].font = Font(size=13, bold=True, color="1F4E78")
+    ws.append([f"Department: {cfg.get('department', '')} | Class & Section: {cfg.get('class_section', '')} | Date: {target_date}"])
+    ws["A2"].font = Font(size=10, bold=True)
+    ans = sum(1 for k in order if str(by_roll[k][7]).startswith("Answered"))
+    ws.append([f"Total Absentees: {len(order)} | Parents Reached: {ans} | Unanswered: {len(order) - ans}"])
+    ws["A3"].font = Font(size=10, italic=True)
+    ws.append([])
+    ws.append(["S.No", "Roll No", "Student Name", "Parent Contacted", "Phone Number", "Final Status", "Parent Reason / Notes"])
+    for c in ws[5]:
+        c.font = Font(bold=True, color="FFFFFF")
+        c.fill = PatternFill("solid", fgColor="1F4E78")
+    for idx, k in enumerate(order, 1):
+        r = by_roll[k]
+        st = str(r[7])
+        ws.append([idx, r[3], r[4], r[5], r[6], st, r[9]])
+        sc = ws.cell(row=5 + idx, column=6)
+        sc.fill = PatternFill("solid", fgColor="E2EFDA" if st.startswith("Answered") else "FCE4D6")
+        sc.font = Font(bold=True, color="274E13" if st.startswith("Answered") else "9C0006")
+    for ci, w in enumerate([7, 16, 24, 22, 15, 22, 48], 1):
+        ws.column_dimensions[openpyxl.utils.get_column_letter(ci)].width = w
+    wb.save(out_file)
+    return out_file
+
+def export_daily_summary(cfg: dict, target_date: str = None) -> str:
+    if not os.path.exists(REPORT_XLSX):
+        return ""
+    target_date = target_date or datetime.now().strftime("%Y-%m-%d")
+    wb_in = openpyxl.load_workbook(REPORT_XLSX)
+    ws_in = wb_in.active
     by_roll = {}
     order = []
     for row in ws_in.iter_rows(min_row=2, values_only=True):
@@ -272,6 +320,7 @@ class AbsenteeCallerGUI:
         self.start_btn.pack(side="left")
         tk.Button(btn_frame, text="Open Selected Roster Excel", font=("Segoe UI", 9), padx=10, pady=6, command=self.open_roster_excel).pack(side="left", padx=8)
         tk.Button(btn_frame, text="Open Call Report Excel", font=("Segoe UI", 9), padx=10, pady=6, command=lambda: os.startfile(REPORT_XLSX) if os.path.exists(REPORT_XLSX) else messagebox.showinfo("Info", "No calls logged yet.")).pack(side="left")
+        tk.Button(btn_frame, text="Export Daily Summary", font=("Segoe UI", 9, "bold"), bg="#2e7d32", fg="white", padx=10, pady=6, command=self.export_summary_now).pack(side="left", padx=8)
         tk.Button(btn_frame, text="Export Daily Summary", font=("Segoe UI", 9, "bold"), bg="#2e7d32", fg="white", padx=10, pady=6, command=self.export_summary_now).pack(side="left", padx=8)
 
         tk.Label(root, text="Live Call & Recording Status:", font=("Segoe UI", 10, "bold")).pack(anchor="w")
@@ -424,6 +473,45 @@ class AbsenteeCallerGUI:
         self.log(f"   [LOGGED] {info['roll']} -> {final_status} saved to {REPORT_XLSX}")
         return ok
 
+    def export_summary_now(self):
+        self.save_current_meta()
+        out = export_daily_summary(self.cfg)
+        if out and os.path.exists(out):
+            self.log(f"[SUMMARY] Exported printable daily sheet -> {out}")
+            os.startfile(out)
+        else:
+            messagebox.showinfo("Info", "No calls logged for today yet.")
+
+    def _call_student_once(self, info: dict, today_str: str, cls_sec: str, adb_ready: bool, is_retry: bool = False) -> bool:
+        now_time = datetime.now().strftime("%H:%M:%S")
+        tag = "[RETRY]" if is_retry else "[STUDENT]"
+        self.log(f"\n{tag} {info['roll']} - {info['student']} ({cls_sec})")
+        targets = []
+        if info["f_phone"]:
+            targets.append(("Father", info["father"], info["f_phone"]))
+        if info["m_phone"]:
+            targets.append(("Mother", info["mother"], info["m_phone"]))
+        if not targets:
+            self.log("   [WARN] No valid parent phone number in roster!")
+            append_to_excel_log([today_str, now_time, cls_sec, info["roll"], info["student"], "N/A", "N/A", "No Parent Phone", "N/A", "Update roster"])
+            return True
+        final_status, called_who, called_num, final_wav, ok = "Not Answered", targets[0][1], targets[0][2], "N/A", False
+        for p_label, p_name, p_num in targets:
+            self.log(f"   -> Calling {p_label}: {p_name} ({p_num})...")
+            ok, st, wv = self.dial_and_record(info, p_label, p_name, p_num, today_str, adb_ready)
+            final_status, called_who, called_num, final_wav = st, f"{p_label}: {p_name}", p_num, wv
+            if ok:
+                break
+            self.log(f"   -> {p_label} did not answer. Trying next parent contact...")
+        if not ok and is_retry:
+            final_status = "Not Answered (Retry Failed)"
+        note_text = transcribe_reply(final_wav, f"{cls_sec} Auto-Log") if ok else f"{cls_sec} Auto-Log"
+        if ok:
+            self.log(f"   -> Parent Reply: {note_text}")
+        append_to_excel_log([today_str, now_time, cls_sec, info["roll"], info["student"], called_who, called_num, final_status, final_wav, note_text])
+        self.log(f"   [LOGGED] {info['roll']} -> {final_status} saved to {REPORT_XLSX}")
+        return ok
+
     def process_calls(self, raw_input: str):
         try:
             roster = load_student_list(self.cfg["roster_path"])
@@ -445,21 +533,18 @@ class AbsenteeCallerGUI:
                 if not matches:
                     self.log(f"[SKIP] No student found matching '{tok}'.")
                     continue
-for info in matches:
-answered = self._call_student_once(info, today_str, cls_sec, adb_ready, is_retry=False)
-if not answered and adb_ready:
-unanswered_queue.append(info)
-if unanswered_queue and adb_ready:
-self.log(f"
-[AUTO-RETRY] {len(unanswered_queue)} unanswered contact(s) queued. Waiting 10s before single final retry...")
-time.sleep(10)
-for info in unanswered_queue:
-self._call_student_once(info, today_str, cls_sec, adb_ready, is_retry=True)
-summary_path = export_daily_summary(self.cfg, today_str)
-if summary_path:
-self.log(f"
-[SUMMARY] Daily absentee summary exported -> {summary_path}")
-self.log("[COMPLETE] All absentees processed! Click Open Call Report Excel or Export Daily Summary.")
+                for info in matches:
+                    if not self._call_student_once(info, today_str, cls_sec, adb_ready, is_retry=False) and adb_ready:
+                        unanswered_queue.append(info)
+            if unanswered_queue and adb_ready:
+                self.log(f"\n[AUTO-RETRY] {len(unanswered_queue)} unanswered contact(s) queued. Waiting 10s before single final retry...")
+                time.sleep(10)
+                for info in unanswered_queue:
+                    self._call_student_once(info, today_str, cls_sec, adb_ready, is_retry=True)
+            summary_path = export_daily_summary(self.cfg, today_str)
+            if summary_path:
+                self.log(f"\n[SUMMARY] Daily absentee summary exported -> {summary_path}")
+            self.log("[COMPLETE] All absentees processed! Click Open Call Report Excel or Export Daily Summary.")
         finally:
             self.start_btn.config(state="normal")
 
