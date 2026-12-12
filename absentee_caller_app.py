@@ -283,7 +283,8 @@ class AbsenteeCallerGUI:
         self.root = root
         self.cfg = load_config()
         self.root.title("Absentee Parent Auto-Caller (Multi-Section Edition)")
-        self.root.geometry("740x610")
+        self.root.geometry("860x620")
+        self.root.minsize(860, 600)
         self.root.configure(padx=16, pady=12)
 
         meta_frame = tk.LabelFrame(root, text="Institution & Section Details (Editable & Auto-Saved)", font=("Segoe UI", 9, "bold"), padx=10, pady=8)
