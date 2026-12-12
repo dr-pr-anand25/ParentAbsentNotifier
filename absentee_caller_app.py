@@ -321,7 +321,6 @@ class AbsenteeCallerGUI:
         tk.Button(btn_frame, text="Open Selected Roster Excel", font=("Segoe UI", 9), padx=10, pady=6, command=self.open_roster_excel).pack(side="left", padx=8)
         tk.Button(btn_frame, text="Open Call Report Excel", font=("Segoe UI", 9), padx=10, pady=6, command=lambda: os.startfile(REPORT_XLSX) if os.path.exists(REPORT_XLSX) else messagebox.showinfo("Info", "No calls logged yet.")).pack(side="left")
         tk.Button(btn_frame, text="Export Daily Summary", font=("Segoe UI", 9, "bold"), bg="#2e7d32", fg="white", padx=10, pady=6, command=self.export_summary_now).pack(side="left", padx=8)
-        tk.Button(btn_frame, text="Export Daily Summary", font=("Segoe UI", 9, "bold"), bg="#2e7d32", fg="white", padx=10, pady=6, command=self.export_summary_now).pack(side="left", padx=8)
 
         tk.Label(root, text="Live Call & Recording Status:", font=("Segoe UI", 10, "bold")).pack(anchor="w")
         self.log_area = scrolledtext.ScrolledText(root, height=14, font=("Consolas", 10), state="disabled")
@@ -330,6 +329,10 @@ class AbsenteeCallerGUI:
 
     def browse_excel(self):
         chosen = filedialog.askopenfilename(title="Select Student Roster Excel File", filetypes=[("Excel Files", "*.xlsx"), ("All Files", "*.*")])
+        if chosen:
+            self.log_area.config(state="normal")
+            self.log_area.delete("1.0", tk.END)
+            self.log_area.config(state="disabled")
         if chosen:
             self.roster_var.set(chosen)
             self.persist_settings()
