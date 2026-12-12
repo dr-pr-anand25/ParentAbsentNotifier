@@ -201,8 +201,8 @@ class AbsenteeCallerGUI:
         tk.Entry(meta_frame, textvariable=self.class_var, font=("Segoe UI", 9), width=46).grid(row=3, column=1, columnspan=2, sticky="we", padx=6)
         meta_frame.columnconfigure(1, weight=1)
 
-        tk.Label(root, text="Enter Absentee Roll Numbers (Last 2 digits or full roll, comma/space separated):", font=("Segoe UI", 10, "bold")).pack(anchor="w")
-        tk.Label(root, text="Example: 05, 18, 24, 62 (Calls Father first, falls back to Mother if unanswered)", font=("Segoe UI", 9), fg="#555").pack(anchor="w", pady=(0, 6))
+        tk.Label(root, text="Enter Absentee Roll Numbers OR Direct 10-Digit Test Phone Numbers (comma/space separated):", font=("Segoe UI", 10, "bold")).pack(anchor="w")
+        tk.Label(root, text="Example: 05, 18, 24  or  9966808929 (Direct numbers dial immediately without needing a roster row)", font=("Segoe UI", 9), fg="#555").pack(anchor="w", pady=(0, 6))
         self.entry_var = tk.StringVar()
         self.entry_box = tk.Entry(root, textvariable=self.entry_var, font=("Consolas", 14), width=52)
         self.entry_box.pack(fill="x", pady=(0, 10))
@@ -336,8 +336,13 @@ class AbsenteeCallerGUI:
             today_str = datetime.now().strftime("%Y-%m-%d")
             cls_sec = self.cfg["class_section"]
             for tok in tokens:
-                code = tok.zfill(2) if tok.isdigit() else tok
-                matches = [s for s in roster if (s["last2"] == code if tok.isdigit() else s["roll"].endswith(code))]
+                digits_only = re.sub(r"\D", "", tok)
+                if len(digits_only) >= 10:
+                    clean_num = digits_only[-10:]
+                    matches = [{"last2": "99", "roll": "DIRECT-TEST", "student": "Test Student", "father": "Test Contact", "f_phone": clean_num, "mother": "", "m_phone": ""}]
+                else:
+                    code = tok.zfill(2) if tok.isdigit() else tok
+                    matches = [s for s in roster if (s["last2"] == code if tok.isdigit() else s["roll"].endswith(code))]
                 if not matches:
                     self.log(f"[SKIP] No student found matching '{tok}'.")
                     continue
