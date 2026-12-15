@@ -522,7 +522,29 @@ class AbsenteeCallerGUI:
             tokens = [t.strip().upper() for t in raw_input.replace(",", " ").split() if t.strip()]
             adb_ready = "\tdevice" in adb_cmd(["devices"])
             if not adb_ready:
-                self.log("[WARN] No Android phone detected over ADB - running in DRY-RUN mode.")
+                mdns_out = adb_cmd(["mdns", "services"])
+                for line in mdns_out.splitlines():
+                    if "_adb-tls-connect._tcp" in line:
+                        parts = line.split()
+                        if parts:
+                            adb_cmd(["connect", parts[-1]])
+                adb_ready = "\tdevice" in adb_cmd(["devices"])
+            if not adb_ready:
+                self.log("[ERROR] Phone not detected! Check that Laptop & Phone are on the SAME Wi-Fi and Wireless Debugging is ON.")
+                proceed_sim = messagebox.askyesno(
+                    "Phone Not Connected (Wi-Fi Mismatch?)",
+                    "Redmi 9 Prime is NOT connected over ADB!\n\n"
+                    "Please check:\n"
+                    "1. Laptop and Phone are on the SAME Wi-Fi (or Mobile Hotspot).\n"
+                    "2. 'Wireless debugging' is toggled ON in Developer Options.\n\n"
+                    "Click NO to cancel and connect your phone first.\n"
+                    "Click YES only if you intentionally want Dry-Run Simulation mode.",
+                    default="no"
+                )
+                if not proceed_sim:
+                    self.log("[CANCELLED] Call batch stopped so you can connect your phone.")
+                    return
+                self.log("[WARN] User confirmed DRY-RUN Simulation mode.")
             today_str = datetime.now().strftime("%Y-%m-%d")
             cls_sec = self.cfg["class_section"]
             unanswered_queue = []
