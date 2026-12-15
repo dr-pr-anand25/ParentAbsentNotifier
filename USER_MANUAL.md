@@ -3,9 +3,9 @@
 ## 1. Preparing Your Student Roster Excel File
 Create an `.xlsx` file for each section (for example, `III_CSE_P.xlsx` or `II_ECE_A.xlsx`) with either **7 columns** or **6 columns**:
 
-| Last2Digits | FullRollNo | StudentName | FatherName | FatherPhone | MotherName | MotherPhone |
+| Last2Digits | FullRollNo | StudentName | Gender | FatherName | FatherPhone | MotherName | MotherPhone |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| 01 | 24EG105P01 | Student One | Father One | 9876543210 | Mother One | 9876543211 |
+| 01 | 24EG105P01 | Student One | M | Father One | 9876543210 | Mother One | 9876543211 |
 
 *(Note: If you omit `Last2Digits` and use 6 columns starting with `FullRollNo`, the app automatically extracts the last 2 digits.)*
 
