@@ -35,16 +35,24 @@ def save_config(cfg: dict):
     with open(CONFIG_JSON, "w", encoding="utf-8") as f:
         json.dump(cfg, f, indent=2, ensure_ascii=False)
 
+def normalize_gender(val) -> str:
+    s = str(val or "").strip().lower()
+    if s in ("m", "male", "boy", "son"):
+        return "M"
+    if s in ("f", "female", "girl", "daughter"):
+        return "F"
+    return ""
+
 def create_sample_excel(filepath: str):
     wb = openpyxl.Workbook()
     ws = wb.active
     ws.title = "Students"
-    headers = ["Last2Digits", "FullRollNo", "StudentName", "FatherName", "FatherPhone", "MotherName", "MotherPhone"]
+    headers = ["Last2Digits", "FullRollNo", "StudentName", "Gender", "FatherName", "FatherPhone", "MotherName", "MotherPhone"]
     ws.append(headers)
     for cell in ws[1]:
         cell.font = Font(bold=True, color="FFFFFF")
         cell.fill = PatternFill("solid", fgColor="1F4E78")
-    ws.append(["01", "24EG105P01", "Sample Student", "Sample Father", "9876543210", "Sample Mother", "9876543211"])
+    ws.append(["01", "24EG105P01", "Sample Student", "M", "Sample Father", "9876543210", "Sample Mother", "9876543211"])
     wb.save(filepath)
 
 def load_student_list(filepath: str) -> list:
@@ -53,24 +61,29 @@ def load_student_list(filepath: str) -> list:
     wb = openpyxl.load_workbook(filepath)
     ws = wb.active
     header_row = [str(c or "").strip().lower() for c in next(ws.iter_rows(min_row=1, max_row=1, values_only=True))]
+    gender_idx = next((i for i, h in enumerate(header_row) if h in ("gender", "sex")), None)
     has_last2 = len(header_row) >= 7 and ("last2" in header_row[0] or "digit" in header_row[0])
     rows = []
     for r in ws.iter_rows(min_row=2, values_only=True):
         if not r:
             continue
+        gender = normalize_gender(r[gender_idx]) if (gender_idx is not None and gender_idx < len(r)) else ""
+        non_gender = [v for i, v in enumerate(r) if i != gender_idx]
         if has_last2:
-            if not r[1]:
+            if len(non_gender) < 2 or not non_gender[1]:
                 continue
-            roll = str(r[1]).strip().upper()
-            last2 = str(r[0] or roll[-2:]).strip().zfill(2)
-            student, father, f_phone, mother, m_phone = [str(x or "").strip() for x in r[2:7]]
+            roll = str(non_gender[1]).strip().upper()
+            last2 = str(non_gender[0] or roll[-2:]).strip().zfill(2)
+            padded = list(non_gender[2:7]) + [""] * 5
+            student, father, f_phone, mother, m_phone = [str(x or "").strip() for x in padded[:5]]
         else:
-            if not r[0]:
+            if not non_gender or not non_gender[0]:
                 continue
-            roll = str(r[0]).strip().upper()
+            roll = str(non_gender[0]).strip().upper()
             last2 = roll[-2:].zfill(2)
-            student, father, f_phone, mother, m_phone = [str(x or "").strip() for x in r[1:6]]
-        rows.append({"last2": last2, "roll": roll, "student": student, "father": father, "f_phone": f_phone, "mother": mother, "m_phone": m_phone})
+            padded = list(non_gender[1:6]) + [""] * 5
+            student, father, f_phone, mother, m_phone = [str(x or "").strip() for x in padded[:5]]
+        rows.append({"last2": last2, "roll": roll, "student": student, "gender": gender, "father": father, "f_phone": f_phone, "mother": mother, "m_phone": m_phone})
     return rows
 
 def adb_cmd(args: list) -> str:
@@ -373,14 +386,21 @@ class AbsenteeCallerGUI:
         self.start_btn.config(state="disabled")
         threading.Thread(target=self.process_calls, args=(raw,), daemon=True).start()
 
-    def build_telugu_notice(self, greeting_name: str, student_name: str) -> str:
+    def build_telugu_notice(self, greeting_name: str, student_name: str, gender: str = "") -> str:
         college = self.cfg["college"]
         dept = self.cfg["department"]
         cls_sec = self.cfg["class_section"]
+        g = normalize_gender(gender)
+        if g == "M":
+            relation = "\u0c2e\u0c40 \u0c05\u0c2c\u0c4d\u0c2c\u0c3e\u0c2f\u0c3f"  # ?? ??????? (Your son)
+        elif g == "F":
+            relation = "\u0c2e\u0c40 \u0c05\u0c2e\u0c4d\u0c2e\u0c3e\u0c2f\u0c3f"  # ?? ??????? (Your daughter)
+        else:
+            relation = "\u0c2e\u0c40 \u0c35\u0c3f\u0c26\u0c4d\u0c2f\u0c3e\u0c30\u0c4d\u0c25\u0c3f"  # ?? ?????????? (Your ward)
         return (
             f"\u0c28\u0c2e\u0c38\u0c4d\u0c15\u0c3e\u0c30\u0c02 {greeting_name} \u0c17\u0c3e\u0c30\u0c41. "
             f"\u0c2e\u0c47\u0c2e\u0c41 {college}, {dept} \u0c28\u0c41\u0c02\u0c21\u0c3f \u0c15\u0c3e\u0c32\u0c4d \u0c1a\u0c47\u0c38\u0c4d\u0c24\u0c41\u0c28\u0c4d\u0c28\u0c3e\u0c2e\u0c41. "
-            f"\u0c2e\u0c40 \u0c05\u0c2c\u0c4d\u0c2c\u0c3e\u0c2f\u0c3f \u0c32\u0c47\u0c26\u0c3e \u0c05\u0c2e\u0c4d\u0c2e\u0c3e\u0c2f\u0c3f {student_name}, {cls_sec}, \u0c08\u0c30\u0c4b\u0c1c\u0c41 \u0c15\u0c3e\u0c32\u0c47\u0c1c\u0c40\u0c15\u0c3f \u0c30\u0c3e\u0c32\u0c47\u0c26\u0c41. "
+            f"{relation} {student_name}, {cls_sec}, \u0c08\u0c30\u0c4b\u0c1c\u0c41 \u0c15\u0c3e\u0c32\u0c47\u0c1c\u0c40\u0c15\u0c3f \u0c30\u0c3e\u0c32\u0c47\u0c26\u0c41. "
             f"\u0c26\u0c2f\u0c1a\u0c47\u0c38\u0c3f \u0c2c\u0c40\u0c2a\u0c4d \u0c36\u0c2c\u0c4d\u0c26\u0c02 \u0c24\u0c30\u0c4d\u0c35\u0c3e\u0c24, \u0c08\u0c30\u0c4b\u0c1c\u0c41 \u0c0e\u0c02\u0c26\u0c41\u0c15\u0c41 \u0c30\u0c3e\u0c32\u0c47\u0c26\u0c4b \u0c15\u0c3e\u0c30\u0c23\u0c02 \u0c1a\u0c46\u0c2a\u0c4d\u0c2a\u0c02\u0c21\u0c3f."
         )
 
@@ -390,7 +410,7 @@ class AbsenteeCallerGUI:
             time.sleep(0.8)
             return True, "Simulated (Connect Phone)", "N/A (Dry Run)"
         greeting_name = parent_name if parent_name else "Parent"
-        msg = self.build_telugu_notice(greeting_name, info["student"])
+        msg = self.build_telugu_notice(greeting_name, info["student"], info.get("gender", ""))
         try:
             mp3_file = generate_telugu_mp3(msg)
         except Exception as e:
