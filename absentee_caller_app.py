@@ -165,31 +165,30 @@ def record_parent_reply(filepath: str, seconds: int = 12, fs: int = 16000):
 _WHISPER_MODEL = None
 def _translate_telugu_to_english(raw_text: str) -> str:
     import urllib.request, urllib.parse
-    # 1. Try local Ollama first (if running on laptop) for context-aware college attendance translation
+    # 1. Try local Ollama first (if running on laptop)
     try:
         tags_req = urllib.request.urlopen("http://localhost:11434/api/tags", timeout=0.8)
         models = json.loads(tags_req.read().decode("utf-8")).get("models", [])
         if models:
             model_name = models[0]["name"]
             prompt = (
-                "Translate this parent's phone reply (which may be in Telugu, English, or mixed Telugu-English) "
-                "about why their college student was absent today into one short, clear, accurate English sentence. "
-                "Output ONLY the English translation, nothing else:\n\n" + raw_text
+                "Translate this parent's phone reply (Telugu or mixed Telugu-English) about why their college student was absent today "
+                "into one short, clear English sentence. Output ONLY the English translation:\n\n" + raw_text
             )
             payload = json.dumps({"model": model_name, "prompt": prompt, "stream": False}).encode("utf-8")
             req = urllib.request.Request("http://localhost:11434/api/generate", data=payload, headers={"Content-Type": "application/json"})
-            resp = urllib.request.urlopen(req, timeout=8)
+            resp = urllib.request.urlopen(req, timeout=10)
             ans = json.loads(resp.read().decode("utf-8")).get("response", "").strip()
             if ans:
                 return ans
     except Exception:
         pass
-    # 2. Try free Google Translate endpoint (no API key required)
+    # 2. Free Google Translate gtx endpoint (no API key needed)
     try:
         q = urllib.parse.quote(raw_text)
-        url = f"https://googleapis.com{q}"
+        url = "https://googleapis.com" + q
         req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-        resp = urllib.request.urlopen(req, timeout=4)
+        resp = urllib.request.urlopen(req, timeout=5)
         data = json.loads(resp.read().decode("utf-8"))
         translated = "".join(part[0] for part in data[0] if part and part[0]).strip()
         if translated:
@@ -206,37 +205,35 @@ def transcribe_reply(filepath: str, default_note: str = "Auto-Log") -> str:
         from faster_whisper import WhisperModel
         if _WHISPER_MODEL is None:
             _WHISPER_MODEL = WhisperModel("small", device="cpu", compute_type="int8")
-        # Step A: Transcribe exact spoken words with Silero VAD enabled (prevents silence hallucinations)
-        segments, info = _WHISPER_MODEL.transcribe(
+        # Force language="te" so Whisper never misclassifies Telugu phone audio as English hallucinations
+        segments, _ = _WHISPER_MODEL.transcribe(
             filepath,
+            language="te",
             beam_size=5,
             task="transcribe",
             vad_filter=True,
-            vad_parameters={"min_silence_duration_ms": 400},
+            vad_parameters={"min_silence_duration_ms": 350},
             condition_on_previous_text=False,
-            no_speech_threshold=0.55,
-            initial_prompt="Parent explaining student absence reason: fever, health issue, hospital, out of station, function, bus missed, personal work."
+            no_speech_threshold=0.6,
+            initial_prompt="???????? ????, ?? ????????? ????? ????????, ?????? ????? ???? ??????, ????? ????????."
         )
         raw_text = " ".join(s.text.strip() for s in segments).strip()
         if not raw_text:
             return "No clear speech detected"
-        if info.language == "en" and all(ord(ch) < 128 for ch in raw_text):
-            return f"[EN] {raw_text}"
-        # Step B: Translate Telugu / mixed speech to clean English
         eng = _translate_telugu_to_english(raw_text)
         if eng:
-            return f"{eng} (Raw: {raw_text})"
-        # Step C: Offline fallback using Whisper's built-in translate task with VAD
+            return f"{eng} (Telugu: {raw_text})"
         seg_en, _ = _WHISPER_MODEL.transcribe(
             filepath,
+            language="te",
             beam_size=5,
             task="translate",
             vad_filter=True,
-            vad_parameters={"min_silence_duration_ms": 400},
+            vad_parameters={"min_silence_duration_ms": 350},
             condition_on_previous_text=False
         )
         en_fallback = " ".join(s.text.strip() for s in seg_en).strip()
-        return f"{en_fallback} (Raw: {raw_text})" if en_fallback else raw_text
+        return f"{en_fallback} (Telugu: {raw_text})" if en_fallback else raw_text
     except Exception as e:
         return f"Recorded (Whisper error: {e})"
 
