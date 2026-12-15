@@ -319,7 +319,6 @@ class AbsenteeCallerGUI:
         btn_frame.pack(fill="x", pady=(0, 10))
         self.start_btn = tk.Button(btn_frame, text="Start Automated Calls & Log to Excel", font=("Segoe UI", 10, "bold"), bg="#1f4e78", fg="white", padx=14, pady=6, command=self.start_calls_thread)
         self.start_btn.pack(side="left")
-        tk.Button(btn_frame, text="Open Selected Roster Excel", font=("Segoe UI", 9), padx=10, pady=6, command=self.open_roster_excel).pack(side="left", padx=8)
         tk.Button(btn_frame, text="Open Call Report Excel", font=("Segoe UI", 9), padx=10, pady=6, command=lambda: os.startfile(REPORT_XLSX) if os.path.exists(REPORT_XLSX) else messagebox.showinfo("Info", "No calls logged yet.")).pack(side="left")
         tk.Button(btn_frame, text="Export Daily Summary", font=("Segoe UI", 9, "bold"), bg="#2e7d32", fg="white", padx=10, pady=6, command=self.export_summary_now).pack(side="left", padx=8)
 
@@ -438,44 +437,16 @@ class AbsenteeCallerGUI:
         adb_cmd(["shell", "input", "keyevent", "KEYCODE_ENDCALL"])
         return False, f"Not Answered ({parent_label})", "N/A"
 
-    def export_summary_now(self):
-        self.save_current_meta()
-        out = export_daily_summary(self.cfg)
-        if out and os.path.exists(out):
-            self.log(f"[SUMMARY] Exported printable daily sheet -> {out}")
-            os.startfile(out)
-        else:
-            messagebox.showinfo("Info", "No calls logged for today yet.")
-
-    def _call_student_once(self, info: dict, today_str: str, cls_sec: str, adb_ready: bool, is_retry: bool = False) -> bool:
-        now_time = datetime.now().strftime("%H:%M:%S")
-        tag = "[RETRY]" if is_retry else "[STUDENT]"
-        self.log(f"\n{tag} {info['roll']} - {info['student']} ({cls_sec})")
-        targets = []
-        if info["f_phone"]:
-            targets.append(("Father", info["father"], info["f_phone"]))
-        if info["m_phone"]:
-            targets.append(("Mother", info["mother"], info["m_phone"]))
-        if not targets:
-            self.log("   [WARN] No valid parent phone number in roster!")
-            append_to_excel_log([today_str, now_time, cls_sec, info["roll"], info["student"], "N/A", "N/A", "No Parent Phone", "N/A", "Update roster"])
-            return True
-        final_status, called_who, called_num, final_wav, ok = "Not Answered", targets[0][1], targets[0][2], "N/A", False
-        for p_label, p_name, p_num in targets:
-            self.log(f"   -> Calling {p_label}: {p_name} ({p_num})...")
-            ok, st, wv = self.dial_and_record(info, p_label, p_name, p_num, today_str, adb_ready)
-            final_status, called_who, called_num, final_wav = st, f"{p_label}: {p_name}", p_num, wv
-            if ok:
-                break
-            self.log(f"   -> {p_label} did not answer. Trying next parent contact...")
-        if not ok and is_retry:
-            final_status = "Not Answered (Retry Failed)"
-        note_text = transcribe_reply(final_wav, f"{cls_sec} Auto-Log") if ok else f"{cls_sec} Auto-Log"
-        if ok:
-            self.log(f"   -> Parent Reply: {note_text}")
-        append_to_excel_log([today_str, now_time, cls_sec, info["roll"], info["student"], called_who, called_num, final_status, final_wav, note_text])
-        self.log(f"   [LOGGED] {info['roll']} -> {final_status} saved to {REPORT_XLSX}")
-        return ok
+    def save_current_meta(self):
+        self.cfg["roster_path"] = self.roster_var.get().strip()
+        self.cfg["college"] = self.college_var.get().strip()
+        self.cfg["department"] = self.dept_var.get().strip()
+        self.cfg["class_section"] = self.class_var.get().strip()
+        try:
+            with open(CONFIG_JSON, "w", encoding="utf-8") as f:
+                json.dump(self.cfg, f, indent=2)
+        except Exception:
+            pass
 
     def export_summary_now(self):
         self.save_current_meta()
@@ -515,9 +486,70 @@ class AbsenteeCallerGUI:
         append_to_excel_log([today_str, now_time, cls_sec, info["roll"], info["student"], called_who, called_num, final_status, final_wav, note_text])
         self.log(f"   [LOGGED] {info['roll']} -> {final_status} saved to {REPORT_XLSX}")
         return ok
+
+    def export_summary_now(self):
+        self.save_current_meta()
+        out = export_daily_summary(self.cfg)
+        if out and os.path.exists(out):
+            self.log(f"[SUMMARY] Exported printable daily sheet -> {out}")
+            os.startfile(out)
+        else:
+            messagebox.showinfo("Info", "No calls logged for today yet.")
+
+    def _call_student_once(self, info: dict, today_str: str, cls_sec: str, adb_ready: bool, is_retry: bool = False) -> bool:
+        now_time = datetime.now().strftime("%H:%M:%S")
+        tag = "[RETRY]" if is_retry else "[STUDENT]"
+        self.log(f"\n{tag} {info['roll']} - {info['student']} ({cls_sec})")
+        targets = []
+        if info["f_phone"]:
+            targets.append(("Father", info["father"], info["f_phone"]))
+        if info["m_phone"]:
+            targets.append(("Mother", info["mother"], info["m_phone"]))
+        if not targets:
+            self.log("   [WARN] No valid parent phone number in roster!")
+            append_to_excel_log([today_str, now_time, cls_sec, info["roll"], info["student"], "N/A", "N/A", "No Parent Phone", "N/A", "Update roster"])
+            return True
+        final_status, called_who, called_num, final_wav, ok = "Not Answered", targets[0][1], targets[0][2], "N/A", False
+        for p_label, p_name, p_num in targets:
+            self.log(f"   -> Calling {p_label}: {p_name} ({p_num})...")
+            ok, st, wv = self.dial_and_record(info, p_label, p_name, p_num, today_str, adb_ready)
+            final_status, called_who, called_num, final_wav = st, f"{p_label}: {p_name}", p_num, wv
+            if ok:
+                break
+            self.log(f"   -> {p_label} did not answer. Trying next parent contact...")
+        if not ok and is_retry:
+            final_status = "Not Answered (Retry Failed)"
+        note_text = transcribe_reply(final_wav, f"{cls_sec} Auto-Log") if ok else f"{cls_sec} Auto-Log"
+        if ok:
+            self.log(f"   -> Parent Reply: {note_text}")
+        append_to_excel_log([today_str, now_time, cls_sec, info["roll"], info["student"], called_who, called_num, final_status, final_wav, note_text])
+        self.log(f"   [LOGGED] {info['roll']} -> {final_status} saved to {REPORT_XLSX}")
+        return ok
+
+    def _is_headphone_output(self) -> str:
+        try:
+            out_idx = sd.default.device[1]
+            if out_idx is not None and out_idx >= 0:
+                dev_name = sd.query_devices(out_idx).get("name", "")
+                low = dev_name.lower()
+                if any(k in low for k in ("headphone", "headset", "earphone", "airpods", "buds", "bluetooth")):
+                    return dev_name
+        except Exception:
+            pass
+        return ""
 
     def process_calls(self, raw_input: str):
         try:
+            hp_dev = self._is_headphone_output()
+            if hp_dev:
+                self.log(f"[ERROR] Laptop sound is routed to Headphones ({hp_dev})! Switch output to Speakers first.")
+                messagebox.showwarning(
+                    "Headphones Detected ? Switch to Speakers",
+                    f"Laptop audio output is currently set to:\n'{hp_dev}'\n\n"
+                    "The phone microphone cannot hear the Telugu announcement through headphones.\n\n"
+                    "Please unplug your headphones or switch Windows Sound output to 'Speakers', then click Start again."
+                )
+                return
             roster = load_student_list(self.cfg["roster_path"])
             tokens = [t.strip().upper() for t in raw_input.replace(",", " ").split() if t.strip()]
             adb_ready = "\tdevice" in adb_cmd(["devices"])
