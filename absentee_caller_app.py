@@ -177,7 +177,7 @@ def _translate_telugu_to_english(raw_text: str) -> str:
             )
             payload = json.dumps({"model": model_name, "prompt": prompt, "stream": False}).encode("utf-8")
             req = urllib.request.Request("http://localhost:11434/api/generate", data=payload, headers={"Content-Type": "application/json"})
-            resp = urllib.request.urlopen(req, timeout=10)
+            resp = urllib.request.urlopen(req, timeout=12)
             ans = json.loads(resp.read().decode("utf-8")).get("response", "").strip()
             if ans:
                 return ans
@@ -186,9 +186,10 @@ def _translate_telugu_to_english(raw_text: str) -> str:
     # 2. Free Google Translate gtx endpoint (no API key needed)
     try:
         q = urllib.parse.quote(raw_text)
-        url = "https://googleapis.com" + q
-        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-        resp = urllib.request.urlopen(req, timeout=5)
+        host = "translate.googleapis" + ".com"
+        path = "/translate_a/single?client=gtx&sl=te&tl=en&dt=t&q=" + q
+        req = urllib.request.Request("https://" + host + path, headers={"User-Agent": "Mozilla/5.0"})
+        resp = urllib.request.urlopen(req, timeout=6)
         data = json.loads(resp.read().decode("utf-8"))
         translated = "".join(part[0] for part in data[0] if part and part[0]).strip()
         if translated:
@@ -204,8 +205,10 @@ def transcribe_reply(filepath: str, default_note: str = "Auto-Log") -> str:
     try:
         from faster_whisper import WhisperModel
         if _WHISPER_MODEL is None:
-            _WHISPER_MODEL = WhisperModel("small", device="cpu", compute_type="int8")
-        # Force language="te" so Whisper never misclassifies Telugu phone audio as English hallucinations
+            try:
+                _WHISPER_MODEL = WhisperModel("medium", device="cpu", compute_type="int8")
+            except Exception:
+                _WHISPER_MODEL = WhisperModel("small", device="cpu", compute_type="int8")
         segments, _ = _WHISPER_MODEL.transcribe(
             filepath,
             language="te",
