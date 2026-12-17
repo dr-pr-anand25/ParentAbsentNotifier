@@ -233,21 +233,23 @@ def transcribe_reply(filepath: str, default_note: str = "Auto-Log") -> str:
     except Exception as e:
         return f"Recorded (Whisper error: {e})"
 
+_EXCEL_LOCK = threading.Lock()
 def append_to_excel_log(row_data: list):
-    if not os.path.exists(REPORT_XLSX):
-        wb = openpyxl.Workbook()
-        ws = wb.active
-        ws.title = "CallLog"
-        headers = ["Date", "Time", "ClassSection", "RollNo", "StudentName", "CalledParent", "PhoneCalled", "CallStatus", "AudioFile", "Notes"]
-        ws.append(headers)
-        for cell in ws[1]:
-            cell.font = Font(bold=True, color="FFFFFF")
-            cell.fill = PatternFill("solid", fgColor="1F4E78")
-    else:
-        wb = openpyxl.load_workbook(REPORT_XLSX)
-        ws = wb.active
-    ws.append(row_data)
-    wb.save(REPORT_XLSX)
+    with _EXCEL_LOCK:
+        if not os.path.exists(REPORT_XLSX):
+            wb = openpyxl.Workbook()
+            ws = wb.active
+            ws.title = "CallLog"
+            headers = ["Date", "Time", "ClassSection", "RollNo", "StudentName", "CalledParent", "PhoneCalled", "CallStatus", "AudioFile", "Notes"]
+            ws.append(headers)
+            for cell in ws[1]:
+                cell.font = Font(bold=True, color="FFFFFF")
+                cell.fill = PatternFill("solid", fgColor="1F4E78")
+        else:
+            wb = openpyxl.load_workbook(REPORT_XLSX)
+            ws = wb.active
+        ws.append(row_data)
+        wb.save(REPORT_XLSX)
 
 def export_daily_summary(cfg: dict, target_date: str = None) -> str:
     if not os.path.exists(REPORT_XLSX):
@@ -464,40 +466,42 @@ class AbsenteeCallerGUI:
     def dial_and_record(self, info: dict, parent_label: str, parent_name: str, phone: str, today_str: str, adb_ready: bool):
         wav_name = os.path.join(REC_DIR, f"{today_str}_{info['roll']}_{parent_label}_{datetime.now().strftime('%H%M%S')}.wav")
         if not adb_ready:
-            time.sleep(0.8)
+            time.sleep(0.4)
             return True, "Simulated (Connect Phone)", "N/A (Dry Run)"
         greeting_name = parent_name if parent_name else "Parent"
         msg = self.build_telugu_notice(greeting_name, info["student"], info.get("gender", ""))
-        try:
-            mp3_file = generate_telugu_mp3(msg)
-        except Exception as e:
-            self.log(f"   [WARN] Telugu TTS generation failed: {e}")
-            mp3_file = ""
+        tts_holder = {"mp3": ""}
+        def _prep_tts():
+            try:
+                tts_holder["mp3"] = generate_telugu_mp3(msg)
+            except Exception as e:
+                self.log(f"   [WARN] Telugu TTS generation failed: {e}")
+        tts_thread = threading.Thread(target=_prep_tts, daemon=True)
+        tts_thread.start()
+
         clean_num = re.sub(r"[^0-9]", "", phone)
         if len(clean_num) == 12 and clean_num.startswith("91"):
             clean_num = clean_num[2:]
         adb_cmd(["shell", "input", "keyevent", "KEYCODE_WAKEUP"])
-        adb_cmd(["shell", "input", "swipe", "540", "1800", "540", "600", "250"])
-        time.sleep(0.6)
         dial_res = adb_cmd(["shell", "am", "start", "-a", "android.intent.action.CALL", "-d", f"tel:{clean_num}"])
         if "Error" in dial_res or "Exception" in dial_res:
             self.log(f"   [ADB_ERR] {dial_res.strip()}")
-        time.sleep(2.5)
-        adb_cmd(["shell", "media", "volume", "--show", "--stream", "0", "--set", "15"])
+        time.sleep(1.2)
         answered = False
-        for sec in range(40):
-            time.sleep(1)
+        for tick in range(50):  # 50 * 0.5s = 25 seconds max ring time
+            time.sleep(0.5)
             t_out = adb_cmd(["shell", "dumpsys", "telecom"])
             blocks = t_out.split("CallTC@")
             last_call = blocks[-1] if len(blocks) > 1 else ""
             if "SET_ACTIVE" in last_call and "SET_DISCONNECTED" not in last_call:
                 answered = True
                 break
-            if sec >= 3 and ("SET_DISCONNECTED" in last_call or get_call_state() == 0):
+            if tick >= 6 and ("SET_DISCONNECTED" in last_call or get_call_state() == 0):
                 break
         if answered:
-            self.log(f"   -> Connected to {parent_label} ({greeting_name})! Speaking full Telugu notice...")
-            play_telugu_mp3(mp3_file, msg)
+            tts_thread.join(timeout=4.0)
+            self.log(f"   -> Connected to {parent_label} ({greeting_name})! Speaking Telugu notice...")
+            play_telugu_mp3(tts_holder["mp3"], msg)
             import winsound
             winsound.Beep(1000, 300)
             def _enable_speaker():
@@ -510,8 +514,10 @@ class AbsenteeCallerGUI:
             self.log("   -> Recording parent response (12 seconds)...")
             record_parent_reply(wav_name, seconds=12)
             adb_cmd(["shell", "input", "keyevent", "KEYCODE_ENDCALL"])
+            time.sleep(0.4)
             return True, f"Answered ({parent_label})", wav_name
         adb_cmd(["shell", "input", "keyevent", "KEYCODE_ENDCALL"])
+        time.sleep(0.4)
         return False, f"Not Answered ({parent_label})", "N/A"
 
     def save_current_meta(self):
@@ -534,7 +540,7 @@ class AbsenteeCallerGUI:
         else:
             messagebox.showinfo("Info", "No calls logged for today yet.")
 
-    def _call_student_once(self, info: dict, today_str: str, cls_sec: str, adb_ready: bool, is_retry: bool = False) -> bool:
+    def _call_student_once(self, info: dict, today_str: str, cls_sec: str, adb_ready: bool, is_retry: bool = False, bg_tasks: list = None) -> bool:
         now_time = datetime.now().strftime("%H:%M:%S")
         tag = "[RETRY]" if is_retry else "[STUDENT]"
         self.log(f"\n{tag} {info['roll']} - {info['student']} ({cls_sec})")
@@ -557,50 +563,20 @@ class AbsenteeCallerGUI:
             self.log(f"   -> {p_label} did not answer. Trying next parent contact...")
         if not ok and is_retry:
             final_status = "Not Answered (Retry Failed)"
-        note_text = transcribe_reply(final_wav, f"{cls_sec} Auto-Log") if ok else f"{cls_sec} Auto-Log"
-        if ok:
-            self.log(f"   -> Parent Reply: {note_text}")
-        append_to_excel_log([today_str, now_time, cls_sec, info["roll"], info["student"], called_who, called_num, final_status, final_wav, note_text])
-        self.log(f"   [LOGGED] {info['roll']} -> {final_status} saved to {REPORT_XLSX}")
-        return ok
 
-    def export_summary_now(self):
-        self.save_current_meta()
-        out = export_daily_summary(self.cfg)
-        if out and os.path.exists(out):
-            self.log(f"[SUMMARY] Exported printable daily sheet -> {out}")
-            os.startfile(out)
+        def _transcribe_and_log():
+            note_text = transcribe_reply(final_wav, f"{cls_sec} Auto-Log") if ok else f"{cls_sec} Auto-Log"
+            if ok:
+                self.log(f"   -> [{info['roll']}] Parent Reply: {note_text}")
+            append_to_excel_log([today_str, now_time, cls_sec, info["roll"], info["student"], called_who, called_num, final_status, final_wav, note_text])
+            self.log(f"   [LOGGED] {info['roll']} -> {final_status} saved to {REPORT_XLSX}")
+
+        if ok and bg_tasks is not None:
+            t = threading.Thread(target=_transcribe_and_log, daemon=True)
+            t.start()
+            bg_tasks.append(t)
         else:
-            messagebox.showinfo("Info", "No calls logged for today yet.")
-
-    def _call_student_once(self, info: dict, today_str: str, cls_sec: str, adb_ready: bool, is_retry: bool = False) -> bool:
-        now_time = datetime.now().strftime("%H:%M:%S")
-        tag = "[RETRY]" if is_retry else "[STUDENT]"
-        self.log(f"\n{tag} {info['roll']} - {info['student']} ({cls_sec})")
-        targets = []
-        if info["f_phone"]:
-            targets.append(("Father", info["father"], info["f_phone"]))
-        if info["m_phone"]:
-            targets.append(("Mother", info["mother"], info["m_phone"]))
-        if not targets:
-            self.log("   [WARN] No valid parent phone number in roster!")
-            append_to_excel_log([today_str, now_time, cls_sec, info["roll"], info["student"], "N/A", "N/A", "No Parent Phone", "N/A", "Update roster"])
-            return True
-        final_status, called_who, called_num, final_wav, ok = "Not Answered", targets[0][1], targets[0][2], "N/A", False
-        for p_label, p_name, p_num in targets:
-            self.log(f"   -> Calling {p_label}: {p_name} ({p_num})...")
-            ok, st, wv = self.dial_and_record(info, p_label, p_name, p_num, today_str, adb_ready)
-            final_status, called_who, called_num, final_wav = st, f"{p_label}: {p_name}", p_num, wv
-            if ok:
-                break
-            self.log(f"   -> {p_label} did not answer. Trying next parent contact...")
-        if not ok and is_retry:
-            final_status = "Not Answered (Retry Failed)"
-        note_text = transcribe_reply(final_wav, f"{cls_sec} Auto-Log") if ok else f"{cls_sec} Auto-Log"
-        if ok:
-            self.log(f"   -> Parent Reply: {note_text}")
-        append_to_excel_log([today_str, now_time, cls_sec, info["roll"], info["student"], called_who, called_num, final_status, final_wav, note_text])
-        self.log(f"   [LOGGED] {info['roll']} -> {final_status} saved to {REPORT_XLSX}")
+            _transcribe_and_log()
         return ok
 
     def _is_headphone_output(self) -> str:
@@ -657,6 +633,7 @@ class AbsenteeCallerGUI:
             today_str = datetime.now().strftime("%Y-%m-%d")
             cls_sec = self.cfg["class_section"]
             unanswered_queue = []
+            bg_tasks = []
             for tok in tokens:
                 digits_only = re.sub(r"\D", "", tok)
                 if len(digits_only) >= 10:
@@ -669,14 +646,16 @@ class AbsenteeCallerGUI:
                     self.log(f"[SKIP] No student found matching '{tok}'.")
                     continue
                 for info in matches:
-                    if not self._call_student_once(info, today_str, cls_sec, adb_ready, is_retry=False) and adb_ready:
+                    if not self._call_student_once(info, today_str, cls_sec, adb_ready, is_retry=False, bg_tasks=bg_tasks) and adb_ready:
                         unanswered_queue.append(info)
             if unanswered_queue and adb_ready:
-                self.log(f"\n[AUTO-RETRY] {len(unanswered_queue)} unanswered contact(s) queued. Waiting 10s before single final retry...")
-                time.sleep(10)
-                for info in unanswered_queue:
-                    self._call_student_once(info, today_str, cls_sec, adb_ready, is_retry=True)
-            summary_path = export_daily_summary(self.cfg, today_str)
+                self.log(f"\n[AUTO-RETRY] {len(unanswered_queue)} unanswered contact(s) queued. Waiting 4s before single final retry...")
+time.sleep(4)
+for info in unanswered_queue:
+self._call_student_once(info, today_str, cls_sec, adb_ready, is_retry=True, bg_tasks=bg_tasks)
+for t in bg_tasks:
+t.join()
+summary_path = export_daily_summary(self.cfg, today_str)
             if summary_path:
                 self.log(f"\n[SUMMARY] Daily absentee summary exported -> {summary_path}")
             self.log("[COMPLETE] All absentees processed! Click Open Call Report Excel or Export Daily Summary.")
