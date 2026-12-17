@@ -650,12 +650,12 @@ class AbsenteeCallerGUI:
                         unanswered_queue.append(info)
             if unanswered_queue and adb_ready:
                 self.log(f"\n[AUTO-RETRY] {len(unanswered_queue)} unanswered contact(s) queued. Waiting 4s before single final retry...")
-time.sleep(4)
-for info in unanswered_queue:
-self._call_student_once(info, today_str, cls_sec, adb_ready, is_retry=True, bg_tasks=bg_tasks)
-for t in bg_tasks:
-t.join()
-summary_path = export_daily_summary(self.cfg, today_str)
+                time.sleep(4)
+                for info in unanswered_queue:
+                    self._call_student_once(info, today_str, cls_sec, adb_ready, is_retry=True, bg_tasks=bg_tasks)
+            for t in bg_tasks:
+                t.join()
+            summary_path = export_daily_summary(self.cfg, today_str)
             if summary_path:
                 self.log(f"\n[SUMMARY] Daily absentee summary exported -> {summary_path}")
             self.log("[COMPLETE] All absentees processed! Click Open Call Report Excel or Export Daily Summary.")
